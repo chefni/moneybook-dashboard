@@ -298,7 +298,9 @@ function drawBank(b, v){
     add(row, add(el("span", "m"), el("span", null, a.description || "（無摘要）"), sub, noteLine(a.note)),
         add(el("span", "a"), el("span", ex ? "dim" : a.amount < 0 ? "expense" : "income", (a.amount < 0 ? "−" : "＋") + nt(Math.abs(a.amount))),
             a.balance != null ? el("small", null, "餘 " + Math.round(a.balance).toLocaleString("en-US")) : null));
-    row.addEventListener("click", () => (use != null || pending
+    // 轉出一律開用途（同帳戶頁）：非家用帳戶的轉出原本開「納入／不納入」，但轉出要算成支出靠的是用途，
+    // 按「納入」不會進任何分類（2026-12-07 醫師回報 161,000／40,000 兩筆分不了類）；「不計（轉帳）」取代不納入
+    row.addEventListener("click", () => (a.amount < 0 || use != null || pending
       ? purposeDialog(a, S.accounts.find(x => x.id === a.account_id))
       : excludeDialog({ kind: "acct", id: a.id, state: a.exclude_state, pattern: a.description,
                         excluded: ex, label: a.description || "（無摘要）", blocked: ruleBlocked(rule) })));
