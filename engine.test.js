@@ -898,5 +898,20 @@ test("收支比較：逐月數列＝每月各自 analyze；逐年合計含月數
   eq(E.yearlyTotals(ser).map(a => [a.y, a.te, a.from, a.to, a.months]), [[2025, 300, 12, 12, 1], [2026, 300, 1, 2, 2]]);
 });
 
+test("存入手動分類：跨行轉帳預設當自家轉入不算；purpose 指定分類就算進那類收入、skip 不算、手動排除仍優先", () => {
+  const rows = [{ ...acct("k", "A", 7700, "2026-11-11", "跨行轉帳"), purpose: "💵 其他收入" },
+                { ...acct("s", "A", 500, "2026-11-12", "薪資"), purpose: "skip" },
+                { ...acct("x", "A", 300, "2026-11-13", "跨行轉帳"), purpose: "💰 薪資", exclude_state: "exclude" },
+                acct("n", "A", 1230, "2026-11-25", "跨行轉帳")];
+  const inc = E.buildIncome([], rows, [accA], [me]);
+  const auto = E.autoExclusions([], rows, [accA], [me], "2026-12-07")[1];
+  const st = id => { const i = inc.find(i => i.id === id); return [i.category, E.incExcludeF(i, auto, [], [])[0]]; };
+  eq(st("k"), ["💵 其他收入", false]);
+  eq(st("s"), ["💰 薪資", true]);
+  eq(st("x"), ["💰 薪資", true]);
+  eq(st("n"), ["🔁 轉入", true]);
+  ok(E.INCOME_CAT_KEYS.includes("💵 其他收入") && E.INCOME_CAT_KEYS.includes("🔁 轉入"));
+});
+
 console.log(`\n${pass} 通過、${fail} 失敗`);
 process.exit(fail ? 1 : 0);

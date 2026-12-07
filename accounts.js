@@ -202,7 +202,7 @@ function paintAccount(root, acc){
 /** 存款帳戶的流水（唯讀；點進來才抓、分頁抓完） */
 function accountTxns(root, acc){
   root.appendChild(el("h3", "vh", "交易明細（轉帳/出入金）"));
-  if (acc.spend_account !== true) root.appendChild(el("p", "note", "點任一筆轉出，可指定它要算成哪一類消費（房貸、保險、孝親…）。"));
+  if (acc.spend_account !== true) root.appendChild(el("p", "note", "點任一筆轉出，可指定它要算成哪一類消費（房貸、保險、孝親…）；點存入可指定算成哪一類收入或不計。"));
   const got = AV.txns.get(acc.id);
   if (!got){
     AV.txns.set(acc.id, { rows: null, err: "" });
@@ -215,13 +215,14 @@ function accountTxns(root, acc){
   if (!got.rows.length){ root.appendChild(el("p", "muted", "此帳戶尚無交易明細（目前僅部分銀行對帳單有解析交易）")); return; }
   for (const t of got.rows.slice(0, AV.txShow)){
     const amt = Number(t.amount), plus = amt >= 0;
-    const main = el(plus ? "div" : "button", "main"), sub = el("small");
-    const tag = plus ? null : useTag(t, acc, got.auto);
+    const main = el("button", "main"), sub = el("small");
+    const tag = plus ? (t.purpose && t.exclude_state !== "exclude" ? { text: t.purpose === "skip" ? "不計" : t.purpose, pending: false } : null)
+                     : useTag(t, acc, got.auto);
     if (tag) sub.appendChild(el("span", "tag" + (tag.pending ? " warn" : ""), tag.text));
     sub.appendChild(document.createTextNode(t.occurred_at + (t.note ? ` · ${t.note}` : "") + (t.balance != null ? ` · 餘 ${E.ntD(t.balance)}` : "")));
     add(main, add(el("span", "m"), el("span", null, (plus ? "＋ " : "－ ") + (t.description || "（無摘要）")), sub),
       el("b", "a " + (plus ? "income" : "expense"), (plus ? "+" : "-") + E.ntD(Math.abs(amt))));
-    if (!plus) main.addEventListener("click", () => purposeDialog(t, acc));
+    main.addEventListener("click", () => (plus ? incomeUseDialog(t, acc) : purposeDialog(t, acc)));
     root.appendChild(add(el("div", "li"), main));
   }
   if (got.rows.length > AV.txShow){
@@ -315,6 +316,34 @@ function purposeDialog(a, acc){
         refreshData();   // 用途已存：畫面先跟上，再報規則失敗
         throw new Error(`這筆已設好，但規則沒存到（${plainError(e)}）`);
       });
+    });
+    if (ok){ f.d.close(); refreshData(); }
+  });
+}
+
+/** 這筆存入（例：跨行轉帳、別人匯來的錢）算成哪一類收入，或不計（2026-12-07 醫師要求轉入也能分類）。
+ *  存在 account_transactions.purpose（轉出同一欄；正負號分開解讀，見 engine incExcludeF／buildIncome）。
+ *  cur＝{ ex, why }：明細頁傳入目前的自動判定，顯示在「自動判定」選項上；帳戶頁沒有就不顯示。
+ *  手動選了就把舊的「納入／不納入」標記清掉，免得兩個設定打架（手動排除優先於分類） */
+function incomeUseDialog(a, acc, cur){
+  const f = formDialog("這筆存入算成");
+  const auto = E.incomeCategory(`${a.description || ""} ${a.note || ""}`);
+  const now = cur ? (cur.ex ? `不計：${E.friendlyReason(cur.why)}` : auto) : auto;
+  const opts = [[`自動判定（目前：${now}）`, ""], ["不計（自己帳戶間搬錢、家人轉帳）", "skip"],
+    ...E.INCOME_CAT_KEYS.map(k => [k, k])];
+  if (a.purpose && !opts.some(o => o[1] === a.purpose)) opts.push([a.purpose, a.purpose]);
+  const pick = select(opts, a.purpose || "");
+  add(f.body, el("b", null, a.description || "（無摘要）"),
+      el("p", "muted", `${a.occurred_at} · ${E.ntD(Math.abs(a.amount))} · ${acc ? E.accountDisplay(acc, S.members) : "存款帳戶"}`),
+      E.bankNoteText(a.note, 200) ? el("p", "note", "銀行備註：" + E.bankNoteText(a.note, 200)) : null,
+      field("這筆算成", pick),
+      el("p", "note", "選分類＝算進那一類收入；「不計」＝不算收入。系統預設把「轉帳／匯入」類的存入當成自家搬錢不算，" +
+        "真的是別人給的錢（還款、紅包、外快）就在這裡選分類。"));
+  f.save.addEventListener("click", async () => {
+    const v = pick.value || null;
+    const ok = await f.submit(async () => {
+      await Store.setPurpose(a.id, v);
+      if (a.exclude_state != null) await Store.setExclude("acct", a.id, null);
     });
     if (ok){ f.d.close(); refreshData(); }
   });

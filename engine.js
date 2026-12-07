@@ -91,6 +91,8 @@ function incomeCategory(text){
   for (const [cat, kws] of INCOME_CATS) if (kws.some(k => has(text, k))) return cat;
   return "💵 其他收入";
 }
+/** 收入分類的全部選項（存款存入手動指定分類用） */
+const INCOME_CAT_KEYS = INCOME_CATS.map(c => c[0]).concat(["💵 其他收入"]);
 
 // 規則正規化快取：同一份規則陣列只算一次（同 Kotlin normRulesCache）
 let normCache = null;
@@ -199,6 +201,9 @@ function effExcludeF(t, auto, excludeRules, filters){
 function incExcludeF(i, auto, excludeRules, filters){
   if (i.exclude_state === "include") return [false, ""];
   if (i.exclude_state === "exclude") return [true, "手動排除"];
+  // 存款存入手動指定的分類（account_transactions.purpose；2026-12-07）：指定了分類＝算收入，蓋過篩選器與自動判定
+  if (i.purpose === "skip") return [true, "設為不計"];
+  if (!isBlank(i.purpose)) return [false, ""];
   const f = matchFilterRule(i.desc, "", i.source, i.amount, "income", filters);
   if (f && f.action === "exclude") return [true, "篩選器"];
   if (f && f.action === "include") return [false, ""];
@@ -535,8 +540,9 @@ function buildIncome(txIncome, acctTxns, accounts, members){
     source: statSource(t), memberId: txOwnerId(t, members), exclude_state: t.exclude_state ?? null }));
   const fromAcct = acctTxns.filter(a => a.amount > 0).map(a => {
     const acc = acctById.get(a.account_id);
-    return { id: a.id, kind: "acct", date: a.occurred_at, amount: Math.trunc(a.amount),
-      category: incomeCategory(s(a.description) + " " + s(a.note)),
+    const p = isBlank(a.purpose) ? null : a.purpose;   // 手動指定的收入分類／skip（見 incExcludeF）
+    return { id: a.id, kind: "acct", date: a.occurred_at, amount: Math.trunc(a.amount), purpose: p,
+      category: p && p !== "skip" ? p : incomeCategory(s(a.description) + " " + s(a.note)),
       desc: isBlank(a.description) ? "存入" : a.description,
       source: acc ? accountDisplay(acc, members) : "存款帳戶",
       memberId: acc ? assetOwnerId(acc, members) : null, exclude_state: a.exclude_state ?? null };
@@ -1122,7 +1128,7 @@ function filterRuleSearch(filterRules, q, labels = []){
 
 const api = { covers, dayCount, inTrip, tripView, tripAddCandidates, tripTxAction, tripMemberState, tripSummary,
   tripDistanceDays, tripsByRelevance,
-  categoryOptions, daysApart, amtMatchTransfer, normalizeMerchant, merchantCore, statCategory, incomeCategory,
+  categoryOptions, daysApart, amtMatchTransfer, normalizeMerchant, merchantCore, statCategory, incomeCategory, INCOME_CAT_KEYS,
   classify, sortCategoryRules, matchFilterRule, statSource, classifyF, ruleExcludeState, effExclude,
   effExcludeF, incExcludeF, txOwnerId, assetOwnerId, accountDisplay, autoExclusions, buildIncome,
   categoryTotals, monthlyTrend, detectSubscriptions, labelOf, isInvestSell, ymAdd, Period, analyze,

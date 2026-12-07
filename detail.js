@@ -90,7 +90,7 @@ function drawBody(){
   chips.setAttribute("role", "group");
   chips.setAttribute("aria-label", "檢視");
   for (const [k, label] of [["expense", `支出 ${E.compactNt(v.te)}`], ["income", `收入 ${E.compactNt(v.income.total)}`],
-                            ["bank", `存款 ${v.bank.rows.length}`], ["excluded", `已排除 ${v.excluded.count}`]]){
+                            ["bank", `帳戶 ${v.bank.rows.length}`], ["excluded", `已排除 ${v.excluded.count}`]]){
     const c = el("button", "chip" + (DV.view === k ? " active" : ""), label);
     c.setAttribute("aria-pressed", String(DV.view === k));
     c.addEventListener("click", () => { DV.view = k; drawBody(); });
@@ -272,10 +272,10 @@ function drawIncome(b, v){
                    el("small", null, `${i.date} · ${i.source}` + (ex && why ? ` · ${E.friendlyReason(why)}（未計）` : ""))),
           el("span", "a" + (ex ? " dim" : " income"), nt(i.amount)));
       row.addEventListener("click", () => {
-        // 交易表的收入 → 完整編輯（狀態沿用這一列的收入判定）；存款存入 → 只能設納入／不納入
+        // 交易表的收入 → 完整編輯（狀態沿用這一列的收入判定）；存款存入 → 選收入分類／不計
         const t = i.kind === "tx" ? DV.d.txsAll.find(t => t.id === i.id) : null;
         if (t) editTx(t, r);
-        else excludeDialog({ kind: "acct", id: i.id, state: i.exclude_state, pattern: i.desc, excluded: ex, label: i.desc, blocked: ruleBlocked(r.rule) });
+        else acctIncomeDialog(i.id, { ex, why });
       });
       b.appendChild(add(el("div", "li" + (ex ? " off" : "")), row));
     }
@@ -284,7 +284,7 @@ function drawIncome(b, v){
 
 function drawBank(b, v){
   const bank = v.bank;
-  if (!bank.rows.length){ b.appendChild(el("p", "muted", "本期無存款帳戶交易（永豐綜合對帳單／玉山每日帳務）")); return; }
+  if (!bank.rows.length){ b.appendChild(el("p", "muted", "本期無銀行帳戶交易（永豐綜合對帳單／玉山每日帳務／臺灣企銀）")); return; }
   b.appendChild(el("p", "note", `存入 ${nt(bank.inSum)}｜轉出/扣款 ${nt(bank.outSum)}　共 ${bank.rows.length} 筆` +
     "（灰字＝不計入收支，多為帳戶互轉、卡費扣繳、股票款）"));
   for (const { a, ex, why, account, rule, spend, use, pending, nat } of bank.rows){
@@ -293,6 +293,7 @@ function drawBank(b, v){
     if (ex && why) sub.appendChild(el("span", "tag", E.friendlyReason(why)));
     if (spend) sub.appendChild(el("span", "tag", "算成 " + E.useLabel(spend.forcedCat, S.labels, nat && nat.bucket)));
     else if (use === "skip") sub.appendChild(el("span", "tag", E.useLabel(use, S.labels)));
+    else if (a.amount > 0 && a.purpose && a.purpose !== "skip" && !ex) sub.appendChild(el("span", "tag", "算成 " + a.purpose));
     if (pending) sub.appendChild(el("span", "tag warn", "待分用途"));
     sub.appendChild(document.createTextNode(`${a.occurred_at} · ${account}`));
     add(row, add(el("span", "m"), el("span", null, a.description || "（無摘要）"), sub, noteLine(a.note)),
@@ -300,10 +301,10 @@ function drawBank(b, v){
             a.balance != null ? el("small", null, "餘 " + Math.round(a.balance).toLocaleString("en-US")) : null));
     // 轉出一律開用途（同帳戶頁）：非家用帳戶的轉出原本開「納入／不納入」，但轉出要算成支出靠的是用途，
     // 按「納入」不會進任何分類（2026-12-07 醫師回報 161,000／40,000 兩筆分不了類）；「不計（轉帳）」取代不納入
+    // 存入（跨行轉帳等）→ 選收入分類或不計（2026-12-07）
     row.addEventListener("click", () => (a.amount < 0 || use != null || pending
       ? purposeDialog(a, S.accounts.find(x => x.id === a.account_id))
-      : excludeDialog({ kind: "acct", id: a.id, state: a.exclude_state, pattern: a.description,
-                        excluded: ex, label: a.description || "（無摘要）", blocked: ruleBlocked(rule) })));
+      : incomeUseDialog(a, S.accounts.find(x => x.id === a.account_id), { ex, why })));
     b.appendChild(add(el("div", "li" + (ex ? " off" : "")), row));
   }
 }
@@ -325,8 +326,14 @@ function drawExcluded(b, v){
                           blocked: ruleBlocked(rule, t) }))));
   }
   for (const { i, why, rule } of x.inc)
-    b.appendChild(excludedRow(i.desc, `${i.date} · ${i.source}`, i.amount, why, "納入",
-      () => excludeDialog({ kind: i.kind, id: i.id, state: i.exclude_state, pattern: i.desc, excluded: true, label: i.desc, blocked: ruleBlocked(rule) })));
+    b.appendChild(excludedRow(i.desc, `${i.date} · ${i.source}`, i.amount, why, i.kind === "acct" ? "分類" : "納入",
+      () => (i.kind === "acct" ? acctIncomeDialog(i.id, { ex: true, why })
+        : excludeDialog({ kind: i.kind, id: i.id, state: i.exclude_state, pattern: i.desc, excluded: true, label: i.desc, blocked: ruleBlocked(rule) }))));
+}
+/** 存款存入（收入檢視／已排除用的是整理過的 i）→ 找回原始流水列開收入分類對話框 */
+function acctIncomeDialog(id, cur){
+  const a = DV.d.acctTxnsWide.find(x => x.id === id);
+  if (a) incomeUseDialog(a, S.accounts.find(x => x.id === a.account_id), cur);
 }
 /** 已排除單列（App ExcludedRow）：原因徽章（待確認收入醒目標示）＋帶號金額＋右側按鈕 */
 function excludedRow(desc, sub, amount, reason, act, onAct){
