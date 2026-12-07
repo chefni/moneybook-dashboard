@@ -13,6 +13,7 @@
 const DV = {
   view: "expense",       // expense／income／bank／excluded
   mode: "cat",           // 支出：依分類 cat／依日期 date／依必要性 need（📐 收入去向的固定／消費／投資）
+  catSort: "date",       // 依分類展開後的列序：date 新到舊／amount 金額大到小（再按一下「依分類」切換）
   open: new Set(),       // 展開的分組
   q: "", found: null, searchErr: "", seq: 0, timer: 0,   // 跨月搜尋
   aged: null, agedStale: true,   // 超過 45 天沒對到帳單的刷卡通知（全家、不隨期間）；重抓時先留著舊的，新的到了再換
@@ -150,10 +151,15 @@ function drawExpense(b, v){
     b.appendChild(el("p", "note", `其中 ${E.compactNt(v.provisional)} 尚未對帳（來自刷卡通知），帳單到會自動校正金額`));
   add(b, el("p", "note", `支出 ${nt(v.te)} · 共 ${v.expRows.length} 筆 · 點分類展開、點單筆改分類/編輯/不納入`));
   const mode = el("div", "chips");
-  for (const [m, label] of [["cat", "依分類"], ["date", "依日期"], ["need", "依必要性"]]){
+  const catLabel = DV.mode !== "cat" ? "依分類" : DV.catSort === "amount" ? "依分類・金額↓" : "依分類・日期";
+  for (const [m, label] of [["cat", catLabel], ["date", "依日期"], ["need", "依必要性"]]){
     const c = el("button", "chip" + (DV.mode === m ? " active" : ""), label);
     c.setAttribute("aria-pressed", String(DV.mode === m));
-    c.addEventListener("click", () => { DV.mode = m; drawBody(); });
+    if (m === "cat") c.title = "再按一下切換：各分類內依日期／依金額由大到小";
+    c.addEventListener("click", () => {
+      if (m === "cat" && DV.mode === "cat") DV.catSort = DV.catSort === "date" ? "amount" : "date";   // 已在依分類：切換列序
+      DV.mode = m; drawBody();
+    });
     mode.appendChild(c);
   }
   b.appendChild(mode);
@@ -169,7 +175,10 @@ function drawExpense(b, v){
   for (const g of groups){
     const key = (need ? "need:" : "exp:") + g.key;
     b.appendChild(groupHead(key, nameOf(g.key), g, "", marks.get(g.key) || { color: null, pct: null }));
-    if (DV.open.has(key)) for (const r of g.rows) b.appendChild(expenseRow(r));
+    if (!DV.open.has(key)) continue;
+    // rows 本來就是新到舊；依分類切到金額時改大到小（同額保持新到舊：sort 是穩定排序）
+    const rows = !need && DV.catSort === "amount" ? [...g.rows].sort((x, y) => y.t.amount - x.t.amount) : g.rows;
+    for (const r of rows) b.appendChild(expenseRow(r));
   }
 }
 
